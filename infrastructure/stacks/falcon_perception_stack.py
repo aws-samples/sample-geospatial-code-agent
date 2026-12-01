@@ -159,7 +159,7 @@ class FalconPerceptionStack(Stack):
         ))
 
         build_trigger_function = _lambda.Function(self, "BuildTriggerFunction",
-            runtime=_lambda.Runtime.PYTHON_3_14,
+            runtime=_lambda.Runtime.PYTHON_3_15,
             handler="index.handler",
             timeout=Duration.minutes(15),
             code=_lambda.Code.from_asset("lambda/func_build_trigger"),
