@@ -133,7 +133,7 @@ UTM_EPSG = 32630  # WGS 84 / UTM zone 30N, as Sentinel-2 / Landsat tiles over Lo
 PIXEL_SIZE = 10.0
 SCENE_DATE = "2024-06-15T11:06:21.024000Z"
 
-# Surface reflectance values (Sentinel-2 L2A digital numbers, scale 1/10000).
+# Surface reflectance values (Sentinel-2 L2A digital numbers, scale 1/10000, BOA offset already removed).
 # NDVI = (0.30 - 0.10) / (0.30 + 0.10) = 0.5 for the best (least cloudy) scene.
 BEST_SCENE_ID = "S2B_30UXC_20240615_0_L2A"
 EXPECTED_NDVI = 0.5
@@ -168,6 +168,13 @@ def _scene_grid():
     return transform, shape, (west, south, east, north), footprint
 
 
+# Earth Search Sentinel-2 L2A metadata (processing baseline >= 04.00): the pixel values already have
+# the BOA offset removed, but `raster:bands` still lists it (applying it again is a library bug),
+# even on items flagged with `earthsearch:boa_offset_applied: false`.
+SENTINEL_RASTER_BANDS = [{"nodata": 0, "data_type": "uint16", "scale": 0.0001, "offset": -0.1}]
+SENTINEL_PROPERTIES = {"s2:processing_baseline": "05.11", "earthsearch:boa_offset_applied": False}
+
+
 def _stac_item(collection, item_id, cell, cloud_cover, bands, footprint=None):
     transform, shape, utm_bbox, grid_footprint = _scene_grid()
     footprint = footprint or grid_footprint
@@ -176,6 +183,8 @@ def _stac_item(collection, item_id, cell, cloud_cover, bands, footprint=None):
         path = os.path.join(DATA_DIR, f"{item_id}_{band}.tif")
         _write_cog(path, value, transform, shape, dtype)
         assets[band] = {"href": path, "type": "image/tiff; application=geotiff; profile=cloud-optimized", "roles": ["data"]}
+        if collection == "sentinel-2-l2a":
+            assets[band]["raster:bands"] = SENTINEL_RASTER_BANDS
     return {
         "type": "Feature",
         "stac_version": "1.0.0",
@@ -191,6 +200,7 @@ def _stac_item(collection, item_id, cell, cloud_cover, bands, footprint=None):
             "proj:shape": list(shape),
             "proj:transform": list(transform)[:6],
             "proj:bbox": list(utm_bbox),
+            **(SENTINEL_PROPERTIES if collection == "sentinel-2-l2a" else {}),
         },
         "assets": assets,
         "links": [],

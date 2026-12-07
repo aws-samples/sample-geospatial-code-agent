@@ -188,7 +188,7 @@ def test_invocation_streams_full_analysis(client, monkeypatch, tmp_path, stac_se
 
 def test_invocation_with_selected_model(client, monkeypatch):
     from geospatial_agent import agent
-    from geospatial_agent.bedrock_models import CLAUDE_HAIKU_5_5_MODEL
+    from geospatial_agent.bedrock_models import CLAUDE_SONNET_5_5_MODEL
 
     model_kwargs = {}
 
@@ -198,10 +198,10 @@ def test_invocation_with_selected_model(client, monkeypatch):
 
     monkeypatch.setattr(agent, "BedrockModel", fake_bedrock_model)
 
-    with client.stream("POST", "/invocations", json={"message": "Hi", "model_id": CLAUDE_HAIKU_5_5_MODEL["id"]}) as response:
+    with client.stream("POST", "/invocations", json={"message": "Hi", "model_id": CLAUDE_SONNET_5_5_MODEL["id"]}) as response:
         events = read_sse_events(response)
 
-    assert model_kwargs == {"model_id": CLAUDE_HAIKU_5_5_MODEL["id"]}
+    assert model_kwargs == {"model_id": CLAUDE_SONNET_5_5_MODEL["id"]}
     assert [e["text"] for e in events if e.get("msg_type") == "text"] == ["Hello!"]
     assert events[-1]["msg_type"] == "result"
 

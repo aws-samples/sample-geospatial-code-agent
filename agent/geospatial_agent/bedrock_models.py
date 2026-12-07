@@ -37,7 +37,9 @@ CLAUDE_OPUS_5_5_MODEL = {
 }
 
 
-DEFAULT_MODEL_ID = CLAUDE_OPUS_5_5_MODEL['id']
+# Haiku 5.5 matches the accuracy of Sonnet and Opus 5.5 on the evaluation benchmark at a
+# fraction of their cost (see the Model Benchmark section of the README).
+DEFAULT_MODEL_ID = CLAUDE_HAIKU_5_5_MODEL['id']
 DEFAULT_TEMPERATURE = 0.1
 
 

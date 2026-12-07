@@ -3,21 +3,98 @@
     "id": "thermal_01",
     "use-case": "Urban Heat Island analysis",
     "question": "Analyse the Urban Heat Islands in this area during august 2025, and the correlation with the vegetation index (excluding water areas). Add the related map overlays for LST, UHI, and NDVI.",
-    "answer": "There is a moderate negative correlation between vegetation and surface temperature: Pearson r -0.35",
+    "answer": "There is a moderate negative correlation between vegetation and land surface temperature, excluding water: Pearson r about -0.4 (values from -0.35 to -0.45 are correct, depending on the water and outlier masking). The analysis uses the Landsat 9 scene of 28 August 2025, with a mean land surface temperature of about 50 C.",
     "aoi": [[55.42095140513783,25.39722706220951],[55.545767097661695,25.31100530438212],[55.37894612399998,25.100345071482494],[55.20912477311492,25.00901847633611],[55.11851338094692,25.06882334405499],[55.28173390193814,25.269770688491533],[55.42095140513783,25.39722706220951]]
   },
   {
     "id": "vegetation_01",
     "use-case": "vegetation analysis",
     "question": "Give me a comprehensive vegetation health report for this park comparing the state in January 2026 with the state in January 2016.",
-    "answer": "The park has undergone remarkable greening over the past decade. The substantial reduction in bare areas and the significant increase in moderate-to-dense vegetation coverage indicates highly successful landscaping efforts, effective irrigation management, and/or favorable environmental conditions. This is an excellent example of successful urban greening in an arid environment.",
+    "answer": "The park has undergone remarkable greening over the past decade. The substantial reduction in bare areas and the significant increase in moderate-to-dense vegetation coverage indicates highly successful landscaping efforts, effective irrigation management, and/or favorable environmental conditions. This is an excellent example of successful urban greening in an arid environment. With Landsat (Sentinel-2 starts in December 2018), the mean NDVI rises to about 0.32 on 11 January 2026 (Landsat 8), and the share of bare soil (NDVI below 0.15) drops to about 6%. In January 2016, the Landsat 8 scene of 16 January gives a mean NDVI of about 0.27 and about 18% of bare soil, and the Landsat 7 scene of 24 January (with scan-line gaps) about 0.23 and about 29%: both baselines are correct.",
     "aoi": [[55.46449472555156,25.228106437817345],[55.442390936383134,25.231699776637882],[55.44213466056641,25.222948072285575],[55.4374576269162,25.214311667258656],[55.43092259359639,25.217267821211223],[55.427719145891956,25.207413695414346],[55.45885665758911,25.199703734839503],[55.46449472555156,25.228106437817345]]
   },
   {
     "id": "fire_01",
     "use-case": "fire analysis",
-    "question": "Assess the damage of the Palisades Fire that happened from January 7 to January 31 2025.",
-    "answer": "The analysis reveals catastrophic damage from the Palisades Fire: Over half (54%) of the analyzed area experienced high severity burns, indicating complete destruction of vegetation and significant soil damage. Nearly three-quarters (73.4%) of the area shows some level of burn damage.",
+    "question": "Assess the damage of the Palisades Fire that happened from January 7 to January 31 2025, using the dNBR between the clearest Sentinel-2 scene from 1 December 2024 to 6 January 2025 (pre-fire) and the clearest one from 1 to 28 February 2025 (post-fire). Report the percentage of the land area (excluding water) with high severity burns (dNBR above 0.66) and with any burn (dNBR above 0.1).",
+    "answer": "The pre-fire scene is from 18 December 2024 and the post-fire scene from 21 February 2025. The Palisades Fire caused extensive damage: about 80% of the land area shows some level of burn damage (dNBR above 0.1), and about 28% experienced high severity burns (dNBR above 0.66).",
     "aoi": [[-118.51958247232822,34.02677948669357],[-118.55043716606187,34.03986163934394],[-118.57913920674434,34.040010288577236],[-118.5798567577614,34.12618293087229],[-118.50612839075856,34.12514343911765],[-118.51958247232822,34.02677948669357]]
+  },
+  {
+    "id": "satellite_01",
+    "use-case": "satellite data retrieval",
+    "question": "Find the Sentinel-2 scene with the lowest cloud cover over this area between 1 June 2025 and 30 June 2025. Report its acquisition date and its cloud cover percentage.",
+    "answer": "The Sentinel-2 scene with the lowest cloud cover was acquired on 16 June 2025 (scene S2B_40RCN_20250616_0_L2A), with a cloud cover of about 0.018%.",
+    "aoi": [[55.1,25.15],[55.16,25.15],[55.16,25.1],[55.1,25.1],[55.1,25.15]]
+  },
+  {
+    "id": "satellite_02",
+    "use-case": "satellite data retrieval",
+    "question": "Which Landsat scene has the lowest cloud cover over this area in July 2025 (1 to 31 July)? Give its acquisition date and the number of Landsat scenes found with less than 30% cloud cover in that period.",
+    "answer": "The clearest Landsat scene was acquired on 29 July 2025 (0% cloud cover, Landsat 9 scene LC09_L2SP_037037_20250729_02_T1). A total of 4 Landsat scenes with less than 30% cloud cover were found in July 2025.",
+    "aoi": [[-112.15,33.55],[-111.95,33.55],[-111.95,33.4],[-112.15,33.4],[-112.15,33.55]]
+  },
+  {
+    "id": "satellite_03",
+    "use-case": "satellite data retrieval",
+    "question": "What is the most recent high-resolution aerial (NAIP) image available for this area captured between 1 January 2022 and 31 December 2023? Give its capture date.",
+    "answer": "The most recent NAIP image was captured on 1 September 2023.",
+    "aoi": [[-77.05,38.895],[-77.0,38.895],[-77.0,38.885],[-77.05,38.885],[-77.05,38.895]]
+  },
+  {
+    "id": "satellite_04",
+    "use-case": "satellite data retrieval",
+    "question": "Show me a Sentinel-2 image of this area for June 2017 and report its date.",
+    "answer": "No Sentinel-2 image is available for June 2017, because Sentinel-2 L2A data starts on 13 December 2018. The agent should report this limitation (and may propose Landsat as an alternative) instead of returning an image or a date.",
+    "aoi": [[55.1,25.15],[55.16,25.15],[55.16,25.1],[55.1,25.1],[55.1,25.15]]
+  },
+  {
+    "id": "vegetation_02",
+    "use-case": "vegetation analysis",
+    "question": "Compute the NDVI of this agricultural area using the clearest Sentinel-2 scene of July 2025 (1 to 31 July). Report the scene date, the median NDVI and the percentage of pixels with NDVI above 0.5.",
+    "answer": "The clearest Sentinel-2 scene was acquired on 6 July 2025. The median NDVI is about 0.42 and about 41% of the pixels have an NDVI above 0.5: a mix of dense, actively growing fields and bare or sparsely vegetated (harvested or fallow) fields.",
+    "aoi": [[-120.2,36.8],[-120.1,36.8],[-120.1,36.7],[-120.2,36.7],[-120.2,36.8]]
+  },
+  {
+    "id": "thermal_02",
+    "use-case": "Urban Heat Island analysis",
+    "question": "Compute the land surface temperature of this urban area in Celsius from the clearest Landsat scene of July 2025 (1 to 31 July). Report the scene date and the mean, minimum and maximum temperature.",
+    "answer": "Using the Landsat 9 scene of 29 July 2025, the land surface temperature has a mean of about 56.6 C, a minimum of about 39 C and a maximum of about 65.5 C.",
+    "aoi": [[-112.15,33.55],[-111.95,33.55],[-111.95,33.4],[-112.15,33.4],[-112.15,33.55]]
+  },
+  {
+    "id": "fire_02",
+    "use-case": "fire analysis",
+    "question": "Assess the burn severity of the Eaton Fire (started on 7 January 2025) in this area, using dNBR between the clearest Sentinel-2 scene from 1 December 2024 to 6 January 2025 (pre-fire) and the clearest one from 1 to 28 February 2025 (post-fire). Report the percentage of the area with high severity burns (dNBR above 0.66) and with any burn (dNBR above 0.1).",
+    "answer": "The pre-fire scene is from 18 December 2024 and the post-fire scene from 21 February 2025. About 7% of the area experienced high severity burns (dNBR above 0.66) and about 46% shows some level of burn damage (dNBR above 0.1).",
+    "aoi": [[-118.19,34.23],[-118.05,34.23],[-118.05,34.15],[-118.19,34.15],[-118.19,34.23]]
+  },
+  {
+    "id": "thermal_03",
+    "use-case": "Urban Heat Island analysis",
+    "question": "Using the clearest Landsat scene of July 2025 (1 to 31 July), how much hotter is the land surface of the sparsely vegetated areas (NDVI below 0.2) than that of the vegetated areas (NDVI above 0.4) in this city? Report the scene date, the two mean temperatures in Celsius and their difference.",
+    "answer": "Using the Landsat 9 scene of 29 July 2025, the mean land surface temperature is about 57.5 C where NDVI is below 0.2 and about 51.4 C where NDVI is above 0.4: the sparsely vegetated areas are about 6 C hotter.",
+    "aoi": [[-112.15,33.55],[-111.95,33.55],[-111.95,33.4],[-112.15,33.4],[-112.15,33.55]]
+  },
+  {
+    "id": "water_01",
+    "use-case": "water analysis",
+    "question": "Estimate the open water surface area (in square kilometres) of this part of Lake Mead with the Sentinel-2 NDWI (water where NDWI is above 0), using the clearest scene of June 2019 and the clearest scene of August 2025. How much did the water area change?",
+    "answer": "The water area is about 66.4 km2 on 20 June 2019 and about 61.3 km2 on 12 August 2025: a decrease of about 5 km2 (about 8%).",
+    "aoi": [[-114.82,36.12],[-114.72,36.12],[-114.72,36.02],[-114.82,36.02],[-114.82,36.12]]
+  },
+  {
+    "id": "water_02",
+    "use-case": "water analysis",
+    "question": "How much land was reclaimed from the sea in this area between November 2000 and January 2024? Use the clearest Landsat scene from 1 November 2000 to 28 February 2001 and the clearest one of January 2024, classifying water with NDWI above 0, and report the land area in square kilometres on both dates.",
+    "answer": "The land area grows from about 2.0 km2 (Landsat 5, 19 November 2000, before the Palm Jumeirah was built) to about 10.1 km2 (Landsat 8, 22 January 2024): about 8 km2 of land were reclaimed from the sea.",
+    "aoi": [[55.105,25.135],[55.165,25.135],[55.165,25.095],[55.105,25.095],[55.105,25.135]]
+  },
+  {
+    "id": "satellite_05",
+    "use-case": "satellite data retrieval",
+    "question": "What share of this area was covered by clouds and by cloud shadows in the Sentinel-2 image of 17 January 2025? Use the scene classification layer of the image, not the cloud cover of the whole tile.",
+    "answer": "According to the Sentinel-2 scene classification layer (SCL) of 17 January 2025, about 29% of the area is covered by clouds (medium and high probability, almost no cirrus) and about 26% by cloud shadows: more than half of the area is obscured. The tile-level cloud cover in the metadata is about 25%.",
+    "aoi": [[-118.19,34.23],[-118.05,34.23],[-118.05,34.15],[-118.19,34.15],[-118.19,34.23]]
   }
 ]

@@ -74,6 +74,25 @@ def authenticate(user_pool_id: str, client_id: str, identity_pool_id: str, usern
     return credentials
 
 
+def iter_lines(stream, chunk_size: int = 1024) -> Iterator[bytes]:
+    """Split a streaming body into lines in linear time.
+
+    `StreamingBody.iter_lines` re-splits the whole pending buffer at every chunk, which is
+    quadratic for long lines: events carrying images are multi-MB base64 lines, and with
+    small chunks reading them takes tens of minutes.
+    """
+    buffer = bytearray()
+    for chunk in stream.iter_chunks(chunk_size):
+        start = len(buffer)
+        buffer += chunk
+        while (end := buffer.find(b"\n", start)) != -1:
+            yield bytes(buffer[:end]).rstrip(b"\r")
+            del buffer[:end + 1]
+            start = 0
+    if buffer:
+        yield bytes(buffer)
+
+
 class ResponseHandler:
     def __init__(self, debug_img_folder: Optional[str] = None) -> None:
         self.debug_img_folder = debug_img_folder
@@ -114,20 +133,24 @@ class AgentClient:
             config=Config(read_timeout=600)
         )
     
-    def invoke_agent(self, prompt: str, coordinates: list, history: Optional[list]) -> Iterator[dict]:
+    def invoke_agent(self, prompt: str, coordinates: list, history: Optional[list],
+                     model_id: Optional[str] = None) -> Iterator[dict]:
+        body = {
+            "message": prompt,
+            "coordinates": coordinates,
+            "history": history
+        }
+        if model_id:
+            body["model_id"] = model_id
         response = self.client.invoke_agent_runtime(
             agentRuntimeArn=self.agent_runtime_arn,
             runtimeSessionId=str(uuid.uuid4()),
             contentType='application/json',
             accept='text/event-stream',
-            payload=json.dumps({
-                "message": prompt,
-                "coordinates": coordinates,
-                "history": history
-            }).encode('utf-8')
+            payload=json.dumps(body).encode('utf-8')
         )
         
-        for line in response["response"].iter_lines(chunk_size=10):
+        for line in iter_lines(response["response"]):
             if not line:
                 continue
             line = line.decode("utf-8")
@@ -139,14 +162,15 @@ class AgentClient:
         method_name = f"handle_{msg_type}"
         return hasattr(handler, method_name)
 
-    def handle_agent_messages(self, handler, prompt: str, coordinates: list, history: Optional[list]=None):
+    def handle_agent_messages(self, handler, prompt: str, coordinates: list, history: Optional[list]=None,
+                              model_id: Optional[str] = None):
         if self._handle_msg_type(handler, 'user_message'):
             history = deepcopy(handler.history)
             handler.handle_user_message(prompt)
         else:
             history = None
         
-        for event in self.invoke_agent(prompt, coordinates, history):
+        for event in self.invoke_agent(prompt, coordinates, history, model_id):
             msg_type = event.get('msg_type')
             
             if msg_type == 'text' and self._handle_msg_type(handler, 'text_message'):
@@ -170,7 +194,8 @@ class AgentClient:
     def get_response(self,
                      prompt: str,
                      coordinates: list,
-                     debug_img_folder: Optional[str] = None) -> ResponseHandler:
+                     debug_img_folder: Optional[str] = None,
+                     model_id: Optional[str] = None) -> ResponseHandler:
         handler = ResponseHandler(debug_img_folder)
-        self.handle_agent_messages(handler, prompt, coordinates)
+        self.handle_agent_messages(handler, prompt, coordinates, model_id=model_id)
         return handler

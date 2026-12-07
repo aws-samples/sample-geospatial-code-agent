@@ -6,6 +6,7 @@ Terminology:
           containing multiple spectral bands as separate assets
 """
 from collections import defaultdict
+from copy import deepcopy
 from datetime import date, datetime, timedelta
 from typing import Any
 import os
@@ -167,6 +168,24 @@ def select_best_scene(
     }
 
 
+def remove_boa_offsets(scene_dict: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of a Sentinel-2 L2A scene without the `raster:bands` offsets.
+
+    Earth Search harmonizes the Sentinel-2 L2A pixel values: the BOA offset (-1000 digital
+    numbers) introduced by processing baseline 04.00 is already removed from the data. Their
+    `raster:bands` metadata still lists `offset: -0.1` (whatever the value of the
+    `earthsearch:boa_offset_applied` property), and stackstac would apply it a second time,
+    returning reflectances 0.1 too low (e.g. negative red values over vegetation).
+    The scale (0.0001) is kept.
+    """
+    scene_dict = deepcopy(scene_dict)
+    for asset in scene_dict['assets'].values():
+        for raster_band in asset.get('raster:bands', []):
+            if 'offset' in raster_band:
+                raster_band['offset'] = 0
+    return scene_dict
+
+
 def fetch_scene_bands(
     satellite_name: str,
     scene_dict: dict[str, Any],
@@ -176,6 +195,9 @@ def fetch_scene_bands(
     epsg: int | None = None
 ) -> xr.DataArray:
     polygon = Polygon(polygon_coordinates)
+
+    if satellite_name == 'sentinel':
+        scene_dict = remove_boa_offsets(scene_dict)
 
     data = stackstac.stack(
         items=[scene_dict],

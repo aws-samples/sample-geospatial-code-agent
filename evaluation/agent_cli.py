@@ -86,7 +86,8 @@ if __name__ == '__main__':
 
     parser = ArgumentParser()
     parser.add_argument('test_id', choices=tests.keys())
-    parser.add_argument('--interactive', action='store_true') 
+    parser.add_argument('--interactive', action='store_true')
+    parser.add_argument('--model_id', default=None, help='Agent model id (default: the agent default model)')
     args = parser.parse_args()
 
     # Test
@@ -101,7 +102,7 @@ if __name__ == '__main__':
     agent = AgentClient(credentials['username'],credentials['password'])
     cli_handler = CLI_Handler(args.interactive)
     cli_handler.set_test_id(args.test_id)
-    agent.handle_agent_messages(cli_handler, test['question'], test['aoi'])
+    agent.handle_agent_messages(cli_handler, test['question'], test['aoi'], model_id=args.model_id)
 
     # Evaluation
     from llm_as_a_judge import Agent_Evaluator
@@ -118,4 +119,4 @@ if __name__ == '__main__':
             user_input = input("\n> ")
             if user_input.lower() in ['quit', 'exit']:
                 break
-            agent.handle_agent_messages(cli_handler, user_input, test['aoi'])
+            agent.handle_agent_messages(cli_handler, user_input, test['aoi'], model_id=args.model_id)

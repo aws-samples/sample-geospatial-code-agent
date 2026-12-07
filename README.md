@@ -107,7 +107,7 @@ The `strands-code-agent` library automatically extracts documentation from Pytho
 
 ### Supported LLM Models
 
-The agent supports multiple foundation models through Amazon Bedrock, configured in `./agent/geospatial_agent/bedrock_models.py`. Each model entry includes per-token cost information used to calculate the on-demand cost of each agent invocation, displayed to the user after each response.
+The agent supports multiple foundation models through Amazon Bedrock, configured in `./agent/geospatial_agent/bedrock_models.py`. Each model entry includes per-token cost information used to calculate the on-demand cost of each agent invocation, displayed to the user after each response. The default model is Claude Haiku 5.5 (`global.anthropic.claude-haiku-5-5`). See [Model Benchmark](#model-benchmark) for a comparison of their accuracy, latency and cost on the evaluation test set.
 
 ## Geospatial Library
 
@@ -123,7 +123,7 @@ This module retrieves satellite imagery from Sentinel-2 and Landsat using the ST
 
 1. **Scene Search** (`search_satellite_scenes`): Queries the Element84 Earth Search STAC server for scenes intersecting the user's polygon, within the specified date range and cloud cover threshold. Results are grouped by grid cell (e.g., MGRS tiles for Sentinel-2).
 2. **Scene Selection** (`select_best_scene`): Selects the scene with the best coverage and lowest cloud cover — finds the grid cell with the largest overlap with the AOI, then picks the scene with the lowest cloud coverage.
-3. **Band Fetching** (`fetch_scene_bands`): Uses `stackstac` to load spectral bands from COG files on S3, clipped to the polygon's bounding box, into an `xarray.DataArray`. Band names are normalized across satellites (e.g., Landsat's `nir08` → `nir`).
+3. **Band Fetching** (`fetch_scene_bands`): Uses `stackstac` to load spectral bands from COG files on S3, clipped to the polygon's bounding box, into an `xarray.DataArray` scaled to reflectance. The Sentinel-2 BOA offset listed in the STAC metadata is not applied, because Earth Search already removed it from the pixel values. Band names are normalized across satellites (e.g., Landsat's `nir08` → `nir`).
 4. **Main Entry Point** (`get_satellite_data`): Orchestrates the full workflow and returns scene metadata plus the loaded data array.
 
 The module also includes a `geocode` function using Amazon Location Service to convert place names to coordinates.
@@ -332,30 +332,109 @@ E2E_AGENT_PYTHON=$(which python) npm run test:e2e
 
 ## Evaluation
 
-The evaluation framework in `./evaluation/` benchmarks the agent against predefined test cases in `./data/tests.json`.
+The evaluation framework in `./evaluation/` benchmarks the deployed agent against the test cases in `./data/tests.json`. It runs each test against the AgentCore runtime, scores the answer with an LLM-as-Judge, and measures latency and cost. Run it for several models to compare the accuracy, latency and cost trade-offs before choosing the default model.
 
 ```bash
 cd evaluation
-python benchmark_agent.py                    # Run all tests
-python benchmark_agent.py --use_case "NDVI"  # Run specific use case
+python benchmark_agent.py                                      # All tests, agent default model
+python benchmark_agent.py --use_case "fire analysis"           # Tests of one use case
+python benchmark_agent.py --test_id fire_01 satellite_03       # Specific tests
+python benchmark_agent.py --model_id global.anthropic.claude-haiku-5-5   # A specific model
+python benchmark_agent.py --model_id all                       # Every model in bedrock_models.py, with a comparison table
+python benchmark_agent.py --model_id all --runs 2              # Average 2 runs of each test, to reduce run-to-run variance
+python agent_cli.py fire_01 --model_id global.anthropic.claude-haiku-5-5  # Run one test showing code, outputs and score
 ```
+
+The scripts read the Cognito user credentials from `./evaluation/credentials.json` (`{"username": "...", "password": "..."}`, git-ignored) and find the stack outputs with the default AWS profile and region. The model is sent in the `model_id` field of the AgentCore payload, so no redeploy is needed to compare models. Tests run 5 at a time. Each run writes the answers, scores, rationales, latency and cost of every test to `./data/results/<timestamp>_<model>.json`, and the images produced by the agent to `./data/images/<model>/`.
 
 Each test is defined as:
 ```json
 {
-    "id": "1",
-    "use-case": "NDVI",
-    "question": "What is the NDVI in this area?",
-    "answer": "0.45",
+    "id": "vegetation_02",
+    "use-case": "vegetation analysis",
+    "question": "Compute the NDVI of this agricultural area using the clearest Sentinel-2 scene of July 2025 (1 to 31 July). Report the scene date, the median NDVI and ...",
+    "answer": "The clearest Sentinel-2 scene was acquired on 6 July 2025. The median NDVI is about 0.67 and ...",
     "aoi": [[lon1, lat1], [lon2, lat2], ...]
 }
 ```
 
+### Test Set
+
+Every question asks for a specific date or date range, and for the method when several are possible (e.g. pre- and post-fire windows, water threshold), so that the expected answer (scene dates, statistics, percentages) is reproducible. The expected values were computed from the same STAC catalog with the functions of the geospatial library. Questions with an open method state a tolerance in the expected answer (e.g. `thermal_01`).
+
+| Test | Use case | Area | Period | Checks |
+|---|---|---|---|---|
+| `thermal_01` | Urban Heat Island analysis | Dubai / Sharjah | August 2025 | LST, UHI and NDVI overlays; correlation of LST with NDVI, excluding water |
+| `thermal_02` | Urban Heat Island analysis | Phoenix, AZ | July 2025 | Landsat LST in Celsius: scene date, mean, min and max |
+| `thermal_03` | Urban Heat Island analysis | Phoenix, AZ | July 2025 | LST difference between sparsely vegetated and vegetated areas |
+| `vegetation_01` | vegetation analysis | Park in Dubai | January 2016 vs January 2026 | Vegetation change over 10 years (needs Landsat for 2016) |
+| `vegetation_02` | vegetation analysis | Farmland, Central Valley, CA | July 2025 | Sentinel-2 NDVI: scene date, median, share of dense vegetation |
+| `fire_01` | fire analysis | Palisades Fire, CA | December 2024 vs February 2025 | dNBR burn severity shares of the land area |
+| `fire_02` | fire analysis | Eaton Fire, CA | December 2024 vs February 2025 | dNBR burn severity shares |
+| `water_01` | water analysis | Lake Mead, NV | June 2019 vs August 2025 | Sentinel-2 NDWI water area in km² and its change |
+| `water_02` | water analysis | Palm Jumeirah, Dubai | November 2000 vs January 2024 | Land reclaimed from the sea (Landsat 5 and Landsat 8) |
+| `satellite_01` | satellite data retrieval | Dubai | June 2025 | Clearest Sentinel-2 scene: date and cloud cover |
+| `satellite_02` | satellite data retrieval | Phoenix, AZ | July 2025 | Clearest Landsat scene and number of scenes found |
+| `satellite_03` | satellite data retrieval | Washington, DC | 2022 to 2023 | Most recent NAIP high-resolution aerial image |
+| `satellite_04` | satellite data retrieval | Dubai | June 2017 | Reports that Sentinel-2 data starts in December 2018 |
+| `satellite_05` | satellite data retrieval | Eaton Fire, CA | 17 January 2025 | Cloud and shadow share of the AOI from the scene classification layer, not the tile cloud cover |
+
+Object detection tests are left out on purpose: the SageMaker endpoint scales to zero and its cold start takes 5 to 8 minutes, which is too slow for periodic model evaluations.
+
 ### LLM-as-Judge
 
-Responses are scored using an **LLM-as-Judge** (Claude Haiku 4.5, temperature 0.2) that compares generated answers against expected answers, returning a 0–1 score with rationale. For numerical answers, the score degrades proportionally to the percentage error. Results are cached on disk to avoid re-evaluating identical pairs.
+Responses are scored by an **LLM-as-Judge** (Claude Opus 5.5, `global.anthropic.claude-opus-5-5`, without `temperature`, which Claude 5.5 models reject). The judge checks that the generated answer contains the information of the expected answer and returns a 0 to 1 score with a rationale. For numerical answers, the score degrades proportionally to the percentage error, with a 5% margin on approximate values and full score within a tolerance stated by the expected answer. Extra details and caveats are not penalized, and when an answer reports several results (e.g. before and after a correction), its final result is scored. A test fails below a 0.75 score. Results are cached on disk (`/tmp/.cache/Agent_Evaluator`) to avoid re-evaluating identical pairs.
 
 The `AgentClient` class in `./evaluation/agent_client.py` handles Cognito authentication and AgentCore invocation, mirroring what the web UI does.
+
+### Model Benchmark
+
+Results of `python benchmark_agent.py --model_id all --runs 2` on the 14 tests (December 2026, `eu-north-1`, 5 tests in parallel, each test run twice). The scores are averaged over the 2 runs of each test. Latency is the end-to-end time of one AgentCore invocation, measured by the client. Cost is the on-demand Bedrock cost of the agent tokens, computed with the prices in `bedrock_models.py`. It excludes the judge and the AgentCore runtime.
+
+| Model | Macro score | Tests passed | Mean latency (s) | Median latency (s) | Mean cost / test (USD) | Total cost, 28 runs (USD) |
+|---|---|---|---|---|---|---|
+| Claude Haiku 5.5 (`global.anthropic.claude-haiku-5-5`) | 98% | 13/14 | 44 | 37 | 0.006 | 0.18 |
+| Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`) | 99% | 14/14 | 36 | 28 | 0.088 | 2.47 |
+| Claude Opus 5.5 (`global.anthropic.claude-opus-5-5`) | 99% | 14/14 | 60 | 44 | 0.283 | 7.92 |
+
+Score by use case:
+
+| Use case | Claude Haiku 5.5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
+|---|---|---|---|
+| Urban Heat Island analysis (3 tests) | 90% | 100% | 100% |
+| fire analysis (2 tests) | 100% | 100% | 100% |
+| satellite data retrieval (5 tests) | 100% | 100% | 100% |
+| vegetation analysis (2 tests) | 99% | 96% | 96% |
+| water analysis (2 tests) | 100% | 100% | 100% |
+
+<details>
+<summary>Scores of the 2 runs, mean latency and mean cost of each test</summary>
+
+| Test | Claude Haiku 5.5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
+|---|---|---|---|
+| `fire_01` | 1.00, 1.00 / 84s / $0.014 | 1.00, 1.00 / 46s / $0.110 | 1.00, 1.00 / 65s / $0.281 |
+| `fire_02` | 1.00, 1.00 / 46s / $0.008 | 1.00, 1.00 / 31s / $0.067 | 1.00, 1.00 / 54s / $0.284 |
+| `satellite_01` | 1.00, 1.00 / 41s / $0.002 | 1.00, 1.00 / 21s / $0.042 | 1.00, 1.00 / 27s / $0.158 |
+| `satellite_02` | 1.00, 1.00 / 40s / $0.005 | 1.00, 1.00 / 18s / $0.071 | 1.00, 1.00 / 26s / $0.162 |
+| `satellite_03` | 1.00, 1.00 / 37s / $0.002 | 1.00, 1.00 / 40s / $0.041 | 1.00, 1.00 / 49s / $0.164 |
+| `satellite_04` | 1.00, 1.00 / 17s / $0.003 | 1.00, 1.00 / 15s / $0.044 | 1.00, 1.00 / 57s / $0.311 |
+| `satellite_05` | 1.00, 1.00 / 26s / $0.006 | 1.00, 1.00 / 19s / $0.066 | 1.00, 1.00 / 30s / $0.227 |
+| `thermal_01` | 1.00, 0.40 / 81s / $0.010 | 1.00, 1.00 / 64s / $0.162 | 1.00, 1.00 / 96s / $0.429 |
+| `thermal_02` | 1.00, 1.00 / 25s / $0.004 | 1.00, 1.00 / 21s / $0.044 | 1.00, 1.00 / 30s / $0.156 |
+| `thermal_03` | 1.00, 1.00 / 29s / $0.005 | 1.00, 1.00 / 24s / $0.046 | 1.00, 1.00 / 32s / $0.136 |
+| `vegetation_01` | 0.95, 1.00 / 80s / $0.013 | 0.85, 1.00 / 93s / $0.262 | 0.85, 1.00 / 225s / $1.007 |
+| `vegetation_02` | 1.00, 1.00 / 26s / $0.003 | 1.00, 1.00 / 21s / $0.043 | 1.00, 1.00 / 32s / $0.160 |
+| `water_01` | 1.00, 1.00 / 42s / $0.005 | 1.00, 1.00 / 41s / $0.110 | 1.00, 1.00 / 51s / $0.245 |
+| `water_02` | 1.00, 1.00 / 41s / $0.007 | 1.00, 1.00 / 51s / $0.126 | 1.00, 1.00 / 62s / $0.236 |
+</details>
+
+How to read the results:
+- **The three models reach the same accuracy** (98% to 99%). The few points lost come from single runs: one Haiku run of `thermal_01` reported a Pearson r of -0.21 instead of about -0.4, and the `vegetation_01` scores below 1 come from the choice of the January 2016 Landsat scene. The test set is now close to its ceiling: use more runs (`--runs`) or harder tests to separate the models on accuracy.
+- **Cost and latency make the difference.** Per test, Haiku 5.5 costs about 1/14 of Sonnet 5.5 and 1/45 of Opus 5.5. Sonnet 5.5 is the fastest (median 28s) and Opus 5.5 the slowest (median 44s).
+- **Opus 5.5 is the most careful analyst.** Before the Sentinel-2 reflectance fix below, it was the only model that noticed the negative reflectances, corrected them, and returned the right NDVI and burn severity values. It scored lowest because the expected answers had been computed from the wrong data. It also prefers Landsat 8 to Landsat 7 scenes, which have scan-line gaps.
+- **Haiku 5.5 is the default model** of the agent, and a good choice for periodic evaluations. Opus 5.5 is worth its cost when the data may hold problems that a careful analyst would catch.
+
+**Sentinel-2 reflectance fix:** Earth Search harmonizes the Sentinel-2 L2A pixel values: the BOA offset of processing baseline 04.00 is already removed. The `raster:bands` metadata of the items still lists `offset: -0.1`, whatever the value of `earthsearch:boa_offset_applied`, and `stackstac` applied it a second time. As a result, `get_satellite_data` returned reflectances 0.1 too low: about a third of the red values over the `vegetation_02` farmland were negative, and the burn severities of the fire tests were wrong. `fetch_scene_bands` now drops the offset of Sentinel-2 scenes (keeping the 0.0001 scale), and the expected answers were recomputed with the fixed library.
 
 ## Extending the Agent
 

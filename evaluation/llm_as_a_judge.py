@@ -5,8 +5,8 @@ from diskcache import Cache
 from json_repair import repair_json
 
 
-MODEL_ID = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
-TEMPERATURE = 0.2
+MODEL_ID = "global.anthropic.claude-opus-5-5"
+# Claude 5.5 models reject the `temperature` inference parameter, so it is not sent.
 
 CACHE = Cache("/tmp/.cache/Agent_Evaluator")
 
@@ -21,7 +21,10 @@ Return an overall score from 0 to 1:
 * 0: if the Generated Answer does not contain the information provided in the Expected Answer.
 * 1: if the Generated Answer contains the information provided in the Expected Answer.
 
-If the Expected Answer is a number and the Generated Answer does not match it, degrade the score accordingly to the percentage error. For example, for a 25%% error return a 0.75 score.
+If the Expected Answer is a number and the Generated Answer does not match it, degrade the score accordingly to the percentage error. For example, for a 25% error return a 0.75 score.
+Values given as approximate ("about") are matched within a 5% relative error, and values within a range or tolerance stated in the Expected Answer are correct.
+When the Generated Answer reports several results (e.g. before and after a correction), score its final result.
+Do not penalize additional details, caveats or methodological notes, unless they contradict the Expected Answer.
 
 You should return a single JSON object with the following format:
 {
@@ -36,7 +39,6 @@ class Agent_Evaluator:
         self.agent = Agent(
             model = BedrockModel(
                 model_id=MODEL_ID,
-                temperature=TEMPERATURE,
             ),
             system_prompt=SYSTEM_PROMPT,
             tools=[
@@ -46,7 +48,6 @@ class Agent_Evaluator:
     def evaluate(self, question, expected_answer, generated_answer, cached=True):
         cache_key = str([
             ("model_id", MODEL_ID),
-            ("temperature", TEMPERATURE),
             ("system_prompt", SYSTEM_PROMPT),
             ("question", question),
             ("expected", expected_answer),

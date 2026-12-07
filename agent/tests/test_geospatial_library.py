@@ -60,7 +60,19 @@ def test_get_satellite_data_selects_best_scene_and_loads_bands(stac_searches):
     assert data.rio.crs.to_epsg() == 32630
     red = data.sel(band="red").values
     assert np.isnan(red).any(), "pixels outside the polygon must be masked"
-    assert np.nanmin(red) == np.nanmax(red) == 1000
+    # Digital numbers scaled to reflectance, without applying the BOA offset a second time.
+    assert np.nanmin(red) == pytest.approx(0.1) and np.nanmax(red) == pytest.approx(0.1)
+    assert compute_NDVI(data).get_statistics()["mean"] == pytest.approx(EXPECTED_NDVI, abs=1e-6)
+
+
+def test_remove_boa_offsets_keeps_the_scale():
+    raster_bands = [{"scale": 0.0001, "offset": -0.1}]
+    # The `earthsearch:boa_offset_applied` flag is not reliable: the offset is removed either way.
+    scene = {"properties": {"earthsearch:boa_offset_applied": False},
+             "assets": {"red": {"raster:bands": raster_bands}, "thumbnail": {}}}
+    fixed = satellite_data.remove_boa_offsets(scene)
+    assert fixed["assets"]["red"]["raster:bands"] == [{"scale": 0.0001, "offset": 0}]
+    assert raster_bands == [{"scale": 0.0001, "offset": -0.1}], "the input scene must not be modified"
 
 
 def test_get_satellite_data_cloud_filter_and_errors():

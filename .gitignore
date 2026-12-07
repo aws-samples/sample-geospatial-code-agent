@@ -15,6 +15,7 @@ evaluation/credentials.json
 
 # Testing
 data/images/
+data/results/
 
 # Model weights
 *.pt
