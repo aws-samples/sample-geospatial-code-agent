@@ -7,8 +7,9 @@ Terminology:
 """
 from collections import defaultdict
 from copy import deepcopy
+import calendar
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Iterable
 import os
 
 import boto3
@@ -293,12 +294,23 @@ def get_satellite_data(
             - 'aoi_coverage' (float): Fraction of the AOI covered by the
               selected cell (0.0 to 1.0).
             - 'cloud_coverage' (float): Cloud cover percentage of the
-              selected scene.
+              selected scene (whole tile, not only the AOI).
+            - 'date' (str): Acquisition date of the selected scene, 'YYYY-MM-DD'.
             - 'scene' (dict): The complete STAC item dictionary containing
               full metadata, geometry, and asset URLs.
             - 'data' (xr.DataArray): An xarray DataArray with dimensions
-              (time, band, y, x) containing the requested bands, clipped
-              to the AOI bounding box and loaded into memory.
+              (band, y, x) containing the requested bands, clipped to the
+              AOI polygon and loaded into memory. There is NO 'time'
+              dimension (do not use `.isel(time=0)`): the scene is a single
+              acquisition, whose date is in the 'date' key. Pixels outside
+              the polygon or without data are NaN. Pass it directly to
+              `compute_NDVI(res['data'])` and the other `compute_*` functions.
+
+    Raises:
+        ValueError: if no scene matches the search (e.g. too cloudy, no
+            acquisition in the period, or dates before the satellite's start).
+            When looping over several periods, catch it per period, or use
+            `get_satellite_data_series`.
 
     Example:
         >>> scene_data = get_satellite_data(
@@ -340,11 +352,74 @@ def get_satellite_data(
         bands=bands,
     )
     best_scene['data'] = scene_data
+    best_scene['date'] = best_scene['scene']['properties']['datetime'][:10]
     print(f"\nData shape: {scene_data.shape}")
     print(f"Bands: {[str(b) for b in scene_data.band.values]}")
     print(f"CRS: {scene_data.attrs.get('crs', 'N/A')}")
 
     return best_scene
+
+
+def month_periods(month: int, years: Iterable[int]) -> list[tuple[date, date]]:
+    """Date ranges covering the same calendar month in several years.
+
+    Args:
+        month: month number (1-12).
+        years: years, e.g. `range(2021, 2026)`.
+
+    Returns:
+        List of (first day, last day) tuples, usable as `periods` in `get_satellite_data_series`.
+    """
+    periods = []
+    for year in years:
+        last_day = calendar.monthrange(year, month)[1]
+        periods.append((date(year, month, 1), date(year, month, last_day)))
+    return periods
+
+
+def get_satellite_data_series(
+        satellite_name: str,
+        bands: list[str],
+        polygon_coordinates: list[list[float]],
+        periods: list[tuple[date, date]],
+        max_cloud: float = 30) -> list[dict[str, Any]]:
+    """Retrieve one satellite image per period, e.g. for a multi-year time series.
+
+    Calls `get_satellite_data` for each (start_date, end_date) in `periods`. A period with no
+    usable scene does not stop the others: its entry has an 'error' message instead of the data.
+    Use `month_periods(8, range(2021, 2026))` to get "every August from 2021 to 2025".
+
+    Args:
+        satellite_name: "sentinel", "landsat" or "naip" (see `get_satellite_data`).
+        bands: band names to fetch.
+        polygon_coordinates: AOI as [[lon, lat], ...].
+        periods: list of (start_date, end_date) tuples.
+        max_cloud: maximum scene cloud cover percentage.
+
+    Returns:
+        List with one dict per period, in the same order, with the keys of `get_satellite_data`
+        ('cell', 'aoi_coverage', 'cloud_coverage', 'date', 'scene', 'data') plus 'period'
+        (start_date, end_date). Failed periods only have 'period' and 'error'.
+
+    Example:
+        >>> series = get_satellite_data_series("sentinel", ["red", "nir"], AOI_COORDINATES,
+        ...                                    month_periods(8, range(2021, 2026)))
+        >>> for item in series:
+        ...     if "error" in item:
+        ...         print(item["period"], item["error"])
+        ...     else:
+        ...         print(item["date"], compute_NDVI(item["data"]).get_statistics()["mean"])
+    """
+    series = []
+    for start, end in periods:
+        try:
+            item = get_satellite_data(satellite_name, bands, polygon_coordinates,
+                                      start_date=start, end_date=end, max_cloud=max_cloud)
+            item['period'] = (start, end)
+        except Exception as e:
+            item = {'period': (start, end), 'error': str(e)}
+        series.append(item)
+    return series
 
 
 def get_high_resolution_image(

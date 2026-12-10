@@ -161,7 +161,7 @@ class ComputedIndex:
         valid_data = self.values[np.isfinite(self.values)]
         
         if len(valid_data) == 0:
-            return {k: np.nan for k in ["min", "max", "mean", "median", "std", "count"]}
+            return {k: np.nan for k in ["min", "max", "mean", "median", "std", "count", "percentile_5", "percentile_95"]}
         
         return {
             "min": float(np.nanmin(valid_data)),
@@ -230,6 +230,46 @@ class ComputedIndex:
             return {label: 0.0 for label in self.class_labels}
         return {label: (count / total) * 100 for label, count in counts.items()}
     
+    def summary(self, pixel_area_m2: float | None = None) -> Dict[str, object]:
+        """
+        All the results in one plain dictionary, handy for tables and time series.
+
+        Args:
+            pixel_area_m2 : float, optional
+                If given, `class_areas_m2` is included (see `get_pixel_area_m2`).
+
+        Returns:
+            Dict with the keys of `get_statistics()` (min, max, mean, median, std, count,
+            percentile_5, percentile_95), plus `class_percentages` and, optionally, `class_areas_m2`.
+
+        Examples:
+        >>> row = {"year": 2024}
+        >>> row.update(computed_index.summary())
+        """
+        result = dict(self.get_statistics())
+        result["class_percentages"] = self.get_class_percentages()
+        if pixel_area_m2 is not None:
+            result["class_areas_m2"] = self.get_class_areas(pixel_area_m2)
+        return result
+
+    def get_class_areas(self, pixel_area_m2: float) -> Dict[str, float]:
+        """
+        Get the area covered by each classification category.
+
+        Args:
+            pixel_area_m2 : float
+                Area of one pixel in square meters, see `get_pixel_area_m2`.
+
+        Returns:
+            Dict[str, float]
+                Dictionary mapping class labels to their area in square meters.
+
+        Examples:
+        >>> areas = computed_index.get_class_areas(get_pixel_area_m2(data))
+        >>> print(f"Dense Vegetation: {areas['Dense Vegetation'] / 1e6:.2f} km2")
+        """
+        return {label: count * pixel_area_m2 for label, count in self._get_class_counts().items()}
+
     def class_to_rgba(self) -> np.ndarray:
         """
         Convert classified index data to an RGBA array for visualization.
@@ -415,3 +455,38 @@ def compute_dNBR(nmr_before: ComputedIndex, nmr_after: ComputedIndex):
     return ComputedIndex(
         dNBR, nmr_before.values - nmr_after.values
     )
+
+BSI = Index(
+    name="BSI (Bare Soil Index)",
+    bands=["red", "swir22", "nir", "blue"],
+    valid_range=(-1.0, 1.0),
+    index_cmap='YlOrBr',
+    classes=[
+        ("Vegetation/Water",         (-1.0, -0.1), "#228B22"),
+        ("Low Bare Soil",            (-0.1,  0.1), "#DEB887"),
+        ("Moderate Bare Soil",       ( 0.1,  0.3), "#CD853F"),
+        ("Bare Soil/Built-up",       ( 0.3,  1.0), "#8B4513"),
+    ],
+)
+
+
+def compute_BSI(data: xr.DataArray) -> ComputedIndex:
+    """
+    Compute the Bare Soil Index (BSI).
+
+    BSI = ((SWIR2 + Red) - (NIR + Blue)) / ((SWIR2 + Red) + (NIR + Blue))
+
+    Highlights bare soil, construction sites, cleared land and impervious
+    surfaces. Higher values mean more bare soil. Useful to detect land
+    clearing and urban development, usually together with NDVI.
+
+    Args:
+        data : xr.DataArray array containing the 'red', 'blue', 'nir' and 'swir22' bands.
+
+    Returns:
+        ComputedIndex: the computed BSI index
+    """
+    bands = get_bands(data, BSI.bands)
+    swir_red = bands['swir22'] + bands['red']
+    nir_blue = bands['nir'] + bands['blue']
+    return ComputedIndex(BSI, safe_divide(swir_red - nir_blue, swir_red + nir_blue))

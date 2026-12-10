@@ -6,6 +6,8 @@ An AI-powered geospatial analysis agent that enables natural language interactio
 
 [![Demo Video](https://img.youtube.com/vi/Q5G0DdFtpTo/maxresdefault.jpg)](https://youtu.be/Q5G0DdFtpTo)
 
+**Keywords:** geospatial AI agent, satellite imagery analysis, remote sensing, Earth observation, natural language GIS, CodeAct / code agent, Strands Agents, Amazon Bedrock AgentCore, Amazon Bedrock, Amazon Location Service, Amazon SageMaker, Sentinel-2, Landsat, NAIP, STAC, Cloud Optimized GeoTIFF (COG), NDVI, NDWI, NBR, dNBR, BSI, vegetation health, deforestation, land clearing, urban development, wildfire burn severity, flood and water body mapping, drought, land surface temperature, urban heat island, land cover change detection, iMAD, object detection (Falcon-Perception), OpenStreetMap boundaries, environmental impact (CO2, water volume), React, MapLibre GL interactive map, Folium overlays, AWS CDK.
+
 This is a [Code Agent](#the-coding-agent) providing better accuracy, higher speed, and lower cost compared to a traditional tool-invoking agent.
 
 For a traditional tool-invoking Geospatial Agent solution, you can use: https://github.com/aws-samples/sample-geospatial-agent-on-aws
@@ -29,7 +31,7 @@ For a traditional tool-invoking Geospatial Agent solution, you can use: https://
 | Component | Description | Directory |
 |---|---|---|
 | Coding Agent | Receives user questions, writes and executes Python code, returns results | `./agent/geospatial_agent/` |
-| Geospatial Library | Satellite data retrieval, spectral index computation, thermal analysis | `./agent/geospatial_agent/geospatial/` |
+| Geospatial Library | Satellite data retrieval, spectral indices, change detection, AOI geometry, scene quality, impact estimates, COG export, thermal analysis, object detection | `./agent/geospatial/` |
 | User Interface | React web app with chat panel and interactive map | `./user-interface/` |
 | Infrastructure | AWS CDK stacks — VPC, AgentCore, Cognito, CloudFront | `./infrastructure/` |
 
@@ -42,7 +44,8 @@ The agent is hosted on **Amazon Bedrock AgentCore**, which manages the container
 | Satellite | Collection | Resolution | Notes |
 |---|---|---|---|
 | Sentinel-2 | `sentinel-2-l2a` | 10–20m | Visible + NIR/SWIR bands |
-| Landsat | `landsat-c2-l2` | 30m | Includes thermal band (`lwir11`) |
+| Landsat | `landsat-c2-l2` | 30m | Includes thermal band (`lwir11`); archive from 1982 |
+| NAIP | `naip` | 0.3–0.6m | High-resolution aerial RGB + NIR imagery, contiguous United States only; used for visual inspection and [object detection](#object-detection-and-high-resolution-imagery) |
 
 Data is retrieved via STAC (SpatioTemporal Asset Catalog) from the Element84 Earth Search API and loaded as Cloud-Optimized GeoTIFFs (COGs).
 
@@ -54,12 +57,42 @@ Data is retrieved via STAC (SpatioTemporal Asset Catalog) from the Element84 Ear
 | NDWI | (Green − NIR) / (Green + NIR) | Water body detection and moisture |
 | NBR | (NIR − SWIR2) / (NIR + SWIR2) | Burn scar detection |
 | dNBR | pre-fire NBR − post-fire NBR | Burn severity assessment |
+| BSI | ((SWIR2 + Red) − (NIR + Blue)) / ((SWIR2 + Red) + (NIR + Blue)) | Bare soil, land clearing, construction, built-up areas |
 
 Each index produces classified maps with statistics (mean, median, percentiles, class distribution) and transparent overlays rendered directly on the interactive map.
+
+### Change Detection
+
+Compares two dates of the same area (before/after a wildfire, flood, deforestation, construction, urban expansion):
+
+- **Spectral composite change score** (`compute_change_composite`) — weighted absolute change of NDVI, NDWI, NBR and BSI, in [0, 1], classified in no / low / moderate / high change (`classify_change`) with fixed or adaptive (percentile-based) thresholds.
+- **iMAD** (`imad_change_score`) — Iteratively Reweighted Multivariate Alteration Detection, a statistical multi-band method based on canonical correlation analysis.
+- **Change statistics** (`compute_change_statistics`) — pixel count, percentage and area (m²) per change class.
+
+### Area of Interest (AOI) and Geocoding
+
+- **Polygon drawn by the user** on the map, or a GeoJSON passed to `geojson_to_bbox_coordinates`.
+- **Named places** — `get_aoi_polygon` uses the real administrative boundary from OpenStreetMap (OSMnx, `get_place_boundary`) and falls back to a square around the point from Amazon Location Service when the boundary is missing or too large.
+- Helpers: `bbox_around_point`, `polygon_area_km2`, `haversine_distance`, `geocode`.
+
+### Scene Quality and Cloud Filtering
+
+Scenes are filtered by cloud cover and ranked by AOI coverage. `assess_scene_quality` measures clouds, cloud shadows, cirrus, snow and no-data pixels inside the AOI from the Sentinel-2 Scene Classification Layer (SCL).
+
+### Area Statistics, Environmental Impact and Export
+
+- Class areas in m² / km² (`ComputedIndex.get_class_areas`, `get_pixel_area_m2`).
+- **Environmental impact estimates** (`estimate_environmental_impact`): CO2 sequestration lost by vegetation loss (NDVI, change detection), CO2 emitted by burned vegetation (NBR), water volume (NDWI). Rough, rule-of-thumb values.
+- **Export** results as Cloud Optimized GeoTIFF (`save_cog`), PNG overlays, interactive Plotly charts, CSV and reports.
+
+### Object Detection and High-Resolution Imagery
+
+`get_high_resolution_image` retrieves NAIP aerial imagery and `detect_objects` runs open-vocabulary object detection and instance segmentation (cars, airplanes, ships, buildings…) with Falcon-Perception on a SageMaker endpoint (optional, see [Object Detection Endpoint](#optional-object-detection-endpoint-falcon-perception)).
 
 ### Additional Analysis
 - **Thermal Analysis** — Converts Landsat's `lwir11` band from Kelvin to Celsius for surface temperature analysis
 - **Urban Heat Island Analysis** — Combines Landsat thermal data with NDVI vegetation indices to correlate surface temperature with vegetation coverage
+- **Time series and charts** — Interactive Plotly charts (zoom, pan, hover) streamed to the web client
 - **Geocoding** — Converts place names to coordinates via Amazon Location Service
 - **Report Generation** — Generates downloadable files (CSV, reports) via pre-signed S3 URLs
 
@@ -101,6 +134,15 @@ The Python interpreter (provided by `strands-code-agent`) defaults to a sandboxe
 - **State reset between turns**: The interpreter resets completely with each new user message.
 - **Pre-loaded environment**: The geospatial library functions, NumPy, datetime utilities, and matplotlib are pre-loaded — the agent does not need to import them.
 
+### Restricted Python Interpreter
+
+The agent's code runs in a restricted interpreter (smolagents `LocalPythonExecutor`). Known limitations, also stated in the agent's system prompt so the LLM avoids them:
+
+- Only the authorized imports work (the libraries listed in `GEOSPATIAL_LIBRARIES`, the `geospatial` functions, and a few standard modules). `traceback`, `sys` and `os` are not available.
+- `with` statements on numpy objects (e.g. `with np.errstate(...)`) fail.
+- `**` unpacking inside a dict literal (`{"a": 1, **other}`) fails; use `row.update(other)`.
+- Prefer the library functions (`compute_NDVI(...)`, `ComputedIndex.get_statistics()`, `ComputedIndex.summary()`) over rewriting formulas: library code runs outside these restrictions.
+
 ### Code Documentation
 
 The `strands-code-agent` library automatically extracts documentation from Python functions and classes using `inspect`. This documentation is injected into the agent's system prompt so the LLM knows what functions are available and how to use them. When you add a new function to the geospatial library with a proper docstring and type hints, it is automatically available to the agent.
@@ -111,20 +153,21 @@ The agent supports multiple foundation models through Amazon Bedrock, configured
 
 ## Geospatial Library
 
-The geospatial library (`./agent/geospatial_agent/geospatial/`) is the heart of the agent's capabilities. The agent's LLM does not perform geospatial analysis itself — it writes Python code that calls functions from this library.
+The geospatial library (`./agent/geospatial/`) is the heart of the agent's capabilities. The agent's LLM does not perform geospatial analysis itself — it writes Python code that calls functions from this library.
 
 **To expand the agent's capabilities, you expand this library.**
 
 ### Satellite Data Retrieval
 
-**File**: `./agent/geospatial_agent/geospatial/satellite_data.py`
+**File**: `./agent/geospatial/satellite_data.py`
 
 This module retrieves satellite imagery from Sentinel-2 and Landsat using the STAC protocol and Cloud-Optimized GeoTIFFs:
 
 1. **Scene Search** (`search_satellite_scenes`): Queries the Element84 Earth Search STAC server for scenes intersecting the user's polygon, within the specified date range and cloud cover threshold. Results are grouped by grid cell (e.g., MGRS tiles for Sentinel-2).
 2. **Scene Selection** (`select_best_scene`): Selects the scene with the best coverage and lowest cloud cover — finds the grid cell with the largest overlap with the AOI, then picks the scene with the lowest cloud coverage.
-3. **Band Fetching** (`fetch_scene_bands`): Uses `stackstac` to load spectral bands from COG files on S3, clipped to the polygon's bounding box, into an `xarray.DataArray` scaled to reflectance. The Sentinel-2 BOA offset listed in the STAC metadata is not applied, because Earth Search already removed it from the pixel values. Band names are normalized across satellites (e.g., Landsat's `nir08` → `nir`).
-4. **Main Entry Point** (`get_satellite_data`): Orchestrates the full workflow and returns scene metadata plus the loaded data array.
+3. **Band Fetching** (`fetch_scene_bands`): Uses `stackstac` to load spectral bands from COG files on S3, clipped to the polygon (pixels outside are NaN), into an `xarray.DataArray` scaled to reflectance. The Sentinel-2 BOA offset listed in the STAC metadata is not applied, because Earth Search already removed it from the pixel values. Band names are normalized across satellites (e.g., Landsat's `nir08` → `nir`).
+4. **Main Entry Point** (`get_satellite_data`): Orchestrates the full workflow and returns a dictionary with `cell`, `aoi_coverage`, `cloud_coverage`, `date` (acquisition date, `YYYY-MM-DD`), `scene` (STAC item) and `data`. `data` is a `(band, y, x)` array: it has **no `time` dimension** because it is a single acquisition. It raises `ValueError` when no scene matches.
+5. **Time Series** (`get_satellite_data_series`, `month_periods`): Retrieve one image per period, e.g. every August of the last five years (`month_periods(8, range(2021, 2026))`). Periods without a usable scene return an `error` entry instead of stopping the loop.
 
 The module also includes a `geocode` function using Amazon Location Service to convert place names to coordinates.
 
@@ -135,15 +178,23 @@ The module also includes a `geocode` function using Amazon Location Service to c
 
 ### Spectral Index Analysis
 
-**File**: `./agent/geospatial_agent/geospatial/index_analysis.py`
+**File**: `./agent/geospatial/index_analysis.py`
 
 Spectral indices are mathematical combinations of satellite bands that highlight specific surface properties. The module defines an extensible framework built around two classes:
 
+Available indices: `compute_NDVI`, `compute_NDWI`, `compute_NBR`, `compute_dNBR`, `compute_BSI`.
+
 - **`Index`** — Defines an index's metadata: name, required bands, valid range, colormap, and classification thresholds.
-- **`ComputedIndex`** — Stores computed values and provides `get_statistics()` (min, max, mean, median, std, percentiles), `get_class_percentages()` (pixel distribution per class), and `class_to_rgba()` (RGBA image for visualization).
+- **`ComputedIndex`** — Stores computed values and provides `get_statistics()` (min, max, mean, median, std, percentiles), `get_class_percentages()` (pixel distribution per class), `get_class_areas()` (area per class in m²), and `class_to_rgba()` (RGBA image for visualization).
 
 ### Additional Modules
 
+- **Change Detection** (`change_detection.py`): composite spectral change score, iMAD, change classes and statistics.
+- **Geometry** (`geometry.py`): OpenStreetMap place boundaries (OSMnx), AOI polygon builder with point-bbox fallback, GeoJSON → bounding box, polygon area, haversine distance.
+- **Raster Utilities** (`raster_utils.py`): pixel area, clipping to a polygon, export as Cloud Optimized GeoTIFF.
+- **Scene Quality** (`quality.py`): AOI-level cloud / shadow / no-data percentage from the Sentinel-2 SCL band.
+- **Environmental Impact** (`impact.py`): CO2 and water-volume estimates from affected area.
+- **Object Detection** (`object_detection.py`): open-vocabulary detection on high-resolution imagery.
 - **Thermal Analysis** (`thermal.py`): Converts Landsat's `lwir11` thermal band from Kelvin to Celsius for surface temperature analysis.
 - **Visualization** (`visualization.py`): `generate_overlay` creates transparent PNG images from analysis data (e.g., NDVI maps) that can be overlaid on the web map.
 - **Data Manipulation** (`data_manipulation.py`): Utility functions for safe division (handling division by zero), band extraction from xarray DataArrays, and array classification.
@@ -393,18 +444,18 @@ Results of `python benchmark_agent.py --model_id all --runs 2` on the 14 tests (
 
 | Model | Macro score | Tests passed | Mean latency (s) | Median latency (s) | Mean cost / test (USD) | Total cost, 28 runs (USD) |
 |---|---|---|---|---|---|---|
-| Claude Haiku 5.5 (`global.anthropic.claude-haiku-5-5`) | 98% | 13/14 | 44 | 37 | 0.006 | 0.18 |
-| Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`) | 99% | 14/14 | 36 | 28 | 0.088 | 2.47 |
-| Claude Opus 5.5 (`global.anthropic.claude-opus-5-5`) | 99% | 14/14 | 60 | 44 | 0.283 | 7.92 |
+| Claude Haiku 5.5 (`global.anthropic.claude-haiku-5-5`) | 98% | 14/14 | 36 | 36 | 0.006 | 0.16 |
+| Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`) | 99% | 14/14 | 39 | 32 | 0.104 | 2.90 |
+| Claude Opus 5.5 (`global.anthropic.claude-opus-5-5`) | 100% | 14/14 | 56 | 49 | 0.287 | 8.03 |
 
 Score by use case:
 
 | Use case | Claude Haiku 5.5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
 |---|---|---|---|
-| Urban Heat Island analysis (3 tests) | 90% | 100% | 100% |
-| fire analysis (2 tests) | 100% | 100% | 100% |
+| Urban Heat Island analysis (3 tests) | 100% | 100% | 100% |
+| fire analysis (2 tests) | 100% | 98% | 100% |
 | satellite data retrieval (5 tests) | 100% | 100% | 100% |
-| vegetation analysis (2 tests) | 99% | 96% | 96% |
+| vegetation analysis (2 tests) | 92% | 98% | 100% |
 | water analysis (2 tests) | 100% | 100% | 100% |
 
 <details>
@@ -412,25 +463,25 @@ Score by use case:
 
 | Test | Claude Haiku 5.5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
 |---|---|---|---|
-| `fire_01` | 1.00, 1.00 / 84s / $0.014 | 1.00, 1.00 / 46s / $0.110 | 1.00, 1.00 / 65s / $0.281 |
-| `fire_02` | 1.00, 1.00 / 46s / $0.008 | 1.00, 1.00 / 31s / $0.067 | 1.00, 1.00 / 54s / $0.284 |
-| `satellite_01` | 1.00, 1.00 / 41s / $0.002 | 1.00, 1.00 / 21s / $0.042 | 1.00, 1.00 / 27s / $0.158 |
-| `satellite_02` | 1.00, 1.00 / 40s / $0.005 | 1.00, 1.00 / 18s / $0.071 | 1.00, 1.00 / 26s / $0.162 |
-| `satellite_03` | 1.00, 1.00 / 37s / $0.002 | 1.00, 1.00 / 40s / $0.041 | 1.00, 1.00 / 49s / $0.164 |
-| `satellite_04` | 1.00, 1.00 / 17s / $0.003 | 1.00, 1.00 / 15s / $0.044 | 1.00, 1.00 / 57s / $0.311 |
-| `satellite_05` | 1.00, 1.00 / 26s / $0.006 | 1.00, 1.00 / 19s / $0.066 | 1.00, 1.00 / 30s / $0.227 |
-| `thermal_01` | 1.00, 0.40 / 81s / $0.010 | 1.00, 1.00 / 64s / $0.162 | 1.00, 1.00 / 96s / $0.429 |
-| `thermal_02` | 1.00, 1.00 / 25s / $0.004 | 1.00, 1.00 / 21s / $0.044 | 1.00, 1.00 / 30s / $0.156 |
-| `thermal_03` | 1.00, 1.00 / 29s / $0.005 | 1.00, 1.00 / 24s / $0.046 | 1.00, 1.00 / 32s / $0.136 |
-| `vegetation_01` | 0.95, 1.00 / 80s / $0.013 | 0.85, 1.00 / 93s / $0.262 | 0.85, 1.00 / 225s / $1.007 |
-| `vegetation_02` | 1.00, 1.00 / 26s / $0.003 | 1.00, 1.00 / 21s / $0.043 | 1.00, 1.00 / 32s / $0.160 |
-| `water_01` | 1.00, 1.00 / 42s / $0.005 | 1.00, 1.00 / 41s / $0.110 | 1.00, 1.00 / 51s / $0.245 |
-| `water_02` | 1.00, 1.00 / 41s / $0.007 | 1.00, 1.00 / 51s / $0.126 | 1.00, 1.00 / 62s / $0.236 |
+| `fire_01` | 1.00, 1.00 / 50s / $0.006 | 1.00, 0.90 / 46s / $0.107 | 1.00, 1.00 / 59s / $0.294 |
+| `fire_02` | 1.00, 1.00 / 34s / $0.004 | 1.00, 1.00 / 43s / $0.072 | 1.00, 1.00 / 66s / $0.360 |
+| `satellite_01` | 1.00, 1.00 / 24s / $0.004 | 1.00, 1.00 / 21s / $0.066 | 1.00, 1.00 / 24s / $0.133 |
+| `satellite_02` | 1.00, 1.00 / 39s / $0.010 | 1.00, 1.00 / 26s / $0.104 | 1.00, 1.00 / 32s / $0.247 |
+| `satellite_03` | 1.00, 1.00 / 44s / $0.003 | 1.00, 1.00 / 50s / $0.065 | 1.00, 1.00 / 75s / $0.201 |
+| `satellite_04` | 1.00, 1.00 / 15s / $0.003 | 1.00, 1.00 / 16s / $0.084 | 1.00, 1.00 / 78s / $0.464 |
+| `satellite_05` | 1.00, 1.00 / 19s / $0.004 | 1.00, 1.00 / 23s / $0.122 | 1.00, 1.00 / 28s / $0.150 |
+| `thermal_01` | 1.00, 1.00 / 67s / $0.012 | 1.00, 1.00 / 67s / $0.196 | 1.00, 1.00 / 92s / $0.504 |
+| `thermal_02` | 1.00, 1.00 / 29s / $0.006 | 1.00, 1.00 / 24s / $0.068 | 1.00, 1.00 / 30s / $0.271 |
+| `thermal_03` | 1.00, 1.00 / 27s / $0.005 | 1.00, 1.00 / 25s / $0.069 | 1.00, 1.00 / 29s / $0.143 |
+| `vegetation_01` | 0.70, 1.00 / 55s / $0.011 | 0.90, 1.00 / 90s / $0.255 | 1.00, 1.00 / 135s / $0.613 |
+| `vegetation_02` | 1.00, 1.00 / 24s / $0.004 | 1.00, 1.00 / 26s / $0.067 | 1.00, 1.00 / 31s / $0.144 |
+| `water_01` | 1.00, 1.00 / 38s / $0.005 | 1.00, 1.00 / 51s / $0.071 | 1.00, 1.00 / 50s / $0.184 |
+| `water_02` | 1.00, 1.00 / 36s / $0.006 | 1.00, 1.00 / 39s / $0.104 | 1.00, 1.00 / 58s / $0.303 |
 </details>
 
 How to read the results:
-- **The three models reach the same accuracy** (98% to 99%). The few points lost come from single runs: one Haiku run of `thermal_01` reported a Pearson r of -0.21 instead of about -0.4, and the `vegetation_01` scores below 1 come from the choice of the January 2016 Landsat scene. The test set is now close to its ceiling: use more runs (`--runs`) or harder tests to separate the models on accuracy.
-- **Cost and latency make the difference.** Per test, Haiku 5.5 costs about 1/14 of Sonnet 5.5 and 1/45 of Opus 5.5. Sonnet 5.5 is the fastest (median 28s) and Opus 5.5 the slowest (median 44s).
+- **The three models reach the same accuracy** (98% to 100%). The few points lost come from single runs of `vegetation_01`, `fire_01` and, for Haiku, the choice of the January 2026 scene: Haiku used a Sentinel-2 scene of 2 January instead of the expected Landsat 8 scene of 11 January and got a bare-soil share of 14.5% instead of about 6% (score 0.70); Sonnet guessed the wrong sensors in a caveat (Landsat 8 vs 9 instead of Landsat 7 vs 8) and did not mention scan-line gaps (0.90) and added an unverified caveat to a correct burn figure in `fire_01` (0.90). The test set is close to its ceiling: use more runs (`--runs`) or harder tests to separate the models on accuracy.
+- **Cost and latency make the difference.** Per test, Haiku 5.5 costs about 1/18 of Sonnet 5.5 and 1/50 of Opus 5.5. Haiku 5.5 and Sonnet 5.5 have similar latency (median 36s and 32s), and Opus 5.5 is the slowest (median 49s).
 - **Opus 5.5 is the most careful analyst.** Before the Sentinel-2 reflectance fix below, it was the only model that noticed the negative reflectances, corrected them, and returned the right NDVI and burn severity values. It scored lowest because the expected answers had been computed from the wrong data. It also prefers Landsat 8 to Landsat 7 scenes, which have scan-line gaps.
 - **Haiku 5.5 is the default model** of the agent, and a good choice for periodic evaluations. Opus 5.5 is worth its cost when the data may hold problems that a careful analyst would catch.
 
@@ -440,8 +491,8 @@ How to read the results:
 
 ### Adding New Geospatial Capabilities
 
-1. Add functions (with docstrings and type hints) to `./agent/geospatial_agent/geospatial/`
-2. Export in `__init__.py` and register in the `IMPORTED_CODE` list in `agent.py`
+1. Add functions (with docstrings and type hints) to `./agent/geospatial/`
+2. Export in `__init__.py` and register in the `domain_specific_code` list in `agent.py`
 3. Redeploy — CDK detects code changes and rebuilds the container automatically
 
 The agent auto-discovers function documentation via `strands-code-agent`, so new functions are immediately available to the LLM.
@@ -450,8 +501,8 @@ The agent auto-discovers function documentation via `strands-code-agent`, so new
 
 1. Define an `Index` dataclass with metadata (bands, valid range, colormap, classification thresholds)
 2. Write a `compute_*` function with docstring and type hints
-3. Export it in `./agent/geospatial_agent/geospatial/__init__.py`
-4. Register it in the `IMPORTED_CODE` list in `./agent/geospatial_agent/agent.py`
+3. Export it in `./agent/geospatial/__init__.py`
+4. Register it in the `domain_specific_code` list in `./agent/geospatial_agent/agent.py`
 
 ```python
 MY_INDEX = Index(

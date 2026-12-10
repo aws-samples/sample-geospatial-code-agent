@@ -36,6 +36,10 @@ def get_bands(
     Returns:
         dict[str, np.ndarray]: band name mapped to its band data as float32 array
     """
+    if "time" in data.dims:
+        if data.sizes["time"] != 1:
+            raise ValueError("Pass a single date: select one time step first, e.g. data.isel(time=0)")
+        data = data.squeeze("time")
     available_bands = set(data.coords["band"].values)
     if not set(band_names).issubset(available_bands):
         raise ValueError(f"Bands {band_names} not found in data. Available bands: {available_bands}")

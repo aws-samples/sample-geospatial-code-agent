@@ -22,10 +22,16 @@ Do NOT call fig.show() — there is no GUI.
 
 from geospatial_agent.bedrock_models import MODELS, DEFAULT_MODEL_ID, DEFAULT_TEMPERATURE
 from geospatial import (
-    get_satellite_data, get_high_resolution_image, detect_objects,
-    Index, ComputedIndex, compute_NDVI, compute_NDWI, compute_NBR, compute_dNBR,
+    get_satellite_data, get_satellite_data_series, month_periods, get_high_resolution_image, detect_objects,
+    Index, ComputedIndex, compute_NDVI, compute_NDWI, compute_NBR, compute_dNBR, compute_BSI,
     generate_overlay,
-    convert_lwir11_to_celsius
+    convert_lwir11_to_celsius,
+    compute_change_composite, imad_change_score, classify_change, compute_adaptive_thresholds,
+    compute_change_statistics,
+    get_pixel_area_m2, clip_to_polygon, save_cog,
+    get_aoi_polygon, get_place_boundary, bbox_around_point, geojson_to_bbox_coordinates,
+    polygon_area_km2, haversine_distance,
+    assess_scene_quality, estimate_environmental_impact,
 )
 
 FILE_SHARING_BUCKET = os.environ.get('CLIENT_FILE_SHARING_BUCKET_NAME', 'client-file-sharing-430302394720-us-east-1')
@@ -37,6 +43,15 @@ s3_client = boto3.client('s3')
 SYSTEM_PROMPT = """
 You are an expert geospatial analyst proficient in python and its geospatial analysis libraries.
 You can use the python_repl tool to execute python code to fetch and analyse images from Landsat and Sentinel-2.
+
+Rules for the code run by python_repl (it runs in a restricted interpreter):
+- Only the listed authorized imports work; `traceback`, `sys` and `os` are not available. Use try/except and print(str(e)).
+- `get_satellite_data` returns a dict whose 'data' is a (band, y, x) array: there is NO time dimension (never use `.isel(time=0)`
+  or `.time.values`); the acquisition date is `result['date']`. It raises ValueError when no scene matches.
+- To process several periods (e.g. the same month over several years) use `get_satellite_data_series` and `month_periods`.
+- Use the library functions (`compute_NDVI(data)`, `.get_statistics()`, `.summary()`, ...) instead of rewriting the formulas.
+- Do not use `with` statements on numpy objects (e.g. `with np.errstate(...)`) and do not unpack dictionaries with `**` inside
+  a dict literal: build the dict and call `row.update(other)`.
 """
 
 INITIALIZATION_CODE = Template("""
@@ -148,10 +163,17 @@ class GeospatialAgent:
                     libraries=['PIL.*', 'pycocotools.*', *GEOSPATIAL_LIBRARIES],
                     initialization_code=INITIALIZATION_CODE.render(AOI_COORDINATES=coordinates),
                     domain_specific_code=[
-                        get_satellite_data, get_high_resolution_image, detect_objects,
-                        Index, ComputedIndex, compute_NDVI, compute_NDWI, compute_NBR, compute_dNBR,
+                        get_satellite_data, get_satellite_data_series, month_periods,
+                        get_high_resolution_image, detect_objects,
+                        Index, ComputedIndex, compute_NDVI, compute_NDWI, compute_NBR, compute_dNBR, compute_BSI,
                         generate_overlay,
-                        convert_lwir11_to_celsius
+                        convert_lwir11_to_celsius,
+                        compute_change_composite, imad_change_score, classify_change,
+                        compute_adaptive_thresholds, compute_change_statistics,
+                        get_pixel_area_m2, clip_to_polygon, save_cog,
+                        get_aoi_polygon, get_place_boundary, bbox_around_point, geojson_to_bbox_coordinates,
+                        polygon_area_km2, haversine_distance,
+                        assess_scene_quality, estimate_environmental_impact,
                     ],
                 ),
             ],
