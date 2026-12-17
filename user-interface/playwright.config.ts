@@ -29,7 +29,7 @@ const previewServer = (name: string, port: number, useLocalAgent: boolean): WebS
   command: [
     'node scripts/copy-plotly.mjs',
     `npx vite build --outDir e2e/.dist/${name} --emptyOutDir --logLevel warn`,
-    `npx vite preview --outDir e2e/.dist/${name} --host 127.0.0.1 --port ${port} --strictPort`,
+    `npx vite preview --outDir e2e/.dist/${name} --host 127.0.0.1 --port ${port} --strictPort --bypass-lock`,
   ].join(' && '),
   url: `http://127.0.0.1:${port}`,
   env: buildEnv(useLocalAgent),
